@@ -1,0 +1,140 @@
+# External consumer verification; no local copy of the renderer.
+name: Independent Constellation consumer smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/constellation.yml'
+      - 'verify_previews.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: constellation-consumer
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Collect all SVG variants using a read-only repository token
+        uses: AdityaSreevatsaK/GitHub-Constellation@1c7c6ea0b4494c8053ed383ac0ca31530b78c17d
+        with:
+          token: ${{ github.token }}
+          design: all
+          theme: both
+          output-dir: sandbox-output
+          gif: 'false'
+      - name: Verify SVG-only inventory
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root = Path('sandbox-output')
+          expected = {f'{d}-{t}-{v}.svg' for d in ('comet','cartographer','starforge') for t in ('night','paper') for v in ('still','animated')}
+          assert {p.name for p in root.iterdir()} == expected
+          for p in root.iterdir():
+              assert ET.parse(p).getroot().attrib['data-source'] == 'github_contribution_calendar'
+          PY
+      - name: Exercise GIF-enabled generation and stale-variant replacement
+        uses: AdityaSreevatsaK/GitHub-Constellation@1c7c6ea0b4494c8053ed383ac0ca31530b78c17d
+        with:
+          token: ${{ github.token }}
+          design: comet
+          theme: night
+          output-dir: sandbox-output
+          gif: 'true'
+      - name: Verify exact replacement, native GIF and save checksums
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          root = Path('sandbox-output')
+          assert {p.name for p in root.iterdir()} == {'comet-night-still.svg','comet-night-animated.svg','comet-night.gif'}
+          with Image.open(root / 'comet-night.gif') as image:
+              assert image.size == (720,234)
+              assert image.n_frames >= 8
+              assert sum((image.seek(i) or image.info['duration']) for i in range(image.n_frames)) == 16000
+          PY
+          sha256sum sandbox-output/* > "$RUNNER_TEMP/constellation-before.sha256"
+      - name: Confirm non-default token refusal
+        id: rejected
+        continue-on-error: true
+        uses: AdityaSreevatsaK/GitHub-Constellation@1c7c6ea0b4494c8053ed383ac0ca31530b78c17d
+        with:
+          token: intentionally-invalid-test-token
+          output-dir: sandbox-output
+          gif: 'false'
+      - name: Verify rejection and preservation of prior assets
+        env:
+          REJECTED: ${{ steps.rejected.outcome }}
+        run: |
+          test "$REJECTED" = failure
+          sha256sum -c "$RUNNER_TEMP/constellation-before.sha256"
+      - name: Confirm invalid opted-in token fails during collection
+        id: invalid
+        continue-on-error: true
+        uses: AdityaSreevatsaK/GitHub-Constellation@1c7c6ea0b4494c8053ed383ac0ca31530b78c17d
+        with:
+          token: intentionally-invalid-test-token
+          allow-user-token: 'true'
+          output-dir: sandbox-output
+          gif: 'false'
+      - name: Verify collection failure preserves prior output
+        env:
+          INVALID: ${{ steps.invalid.outcome }}
+        run: |
+          test "$INVALID" = failure
+          sha256sum -c "$RUNNER_TEMP/constellation-before.sha256"
+      - name: Generate all six native GIFs and twelve SVGs for public demonstration
+        uses: AdityaSreevatsaK/GitHub-Constellation@1c7c6ea0b4494c8053ed383ac0ca31530b78c17d
+        with:
+          token: ${{ github.token }}
+          design: all
+          theme: both
+          output-dir: assets/constellation
+          gif: 'true'
+      - name: Verify full inventory, SVG provenance, GIF dimensions and duration
+        run: python verify_previews.py assets/constellation --full
+      - name: Upload validated preview files only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: constellation-consumer-preview
+          path: assets/constellation/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: smoke
+    if: github.repository == 'AdityaSreevatsaK/Constellation-Consumer-Test' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: constellation-consumer-preview
+          path: ${{ runner.temp }}/constellation-consumer-preview
+      - name: Check inventory and publish verified images only
+        env:
+          STAGE: ${{ runner.temp }}/constellation-consumer-preview
+        run: |
+          python3 verify_previews.py "$STAGE" --publish
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- assets/constellation/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: publish validated external Constellation previews"
+            git push origin HEAD:master
+          fi
