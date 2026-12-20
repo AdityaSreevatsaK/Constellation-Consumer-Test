@@ -21,9 +21,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
+      - name: Clone public consumer branch and verify exact triggering revision
+        shell: bash
+        run: |
+          git clone --depth=1 --single-branch --branch master "https://github.com/${GITHUB_REPOSITORY}.git" .
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "::error::Consumer branch moved or revision mismatch (expected $GITHUB_SHA, got $actual)"
+            exit 1
+          fi
       - name: Collect all SVG variants using a read-only repository token
         uses: AdityaSreevatsaK/GitHub-Constellation@1c7c6ea0b4494c8053ed383ac0ca31530b78c17d
         with:
@@ -119,9 +125,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.sha }}
+      - name: Clone public consumer branch and verify exact triggering revision
+        shell: bash
+        run: |
+          git clone --depth=1 --single-branch --branch master "https://github.com/${GITHUB_REPOSITORY}.git" .
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "::error::Consumer branch moved or revision mismatch (expected $GITHUB_SHA, got $actual)"
+            exit 1
+          fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: constellation-consumer-preview
@@ -129,6 +141,8 @@ jobs:
       - name: Check inventory and publish verified images only
         env:
           STAGE: ${{ runner.temp }}/constellation-consumer-preview
+          PUSH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           python3 verify_previews.py "$STAGE" --publish
           git config user.name "github-actions[bot]"
@@ -136,5 +150,7 @@ jobs:
           git add -- assets/constellation/
           if ! git diff --cached --quiet; then
             git commit -m "chore: publish validated external Constellation previews"
-            git push origin HEAD:master
+            auth=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin HEAD:master
           fi
