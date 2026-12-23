@@ -40,6 +40,6 @@ The images below are generated from the repository owner's authenticated, API-vi
 
 ## Reproduce this installation
 
-See [the workflow](.github/workflows/constellation.yml) and [upstream installation guide](https://github.com/AdityaSreevatsaK/GitHub-Constellation/blob/5c60ef6b5e3cc761af878cee04cdbcbd99062b32/docs/PROFILE_INSTALLATION.md). The read-only test checks SVG-only generation, GIF generation, stale-variant replacement, invalid token rejection, failure preservation, and all six GIFs. The separate write-enabled job publishes only validated images to this repository. No personal access token is required.
+See [the workflow](.github/workflows/constellation.yml) and [upstream installation guide](https://github.com/AdityaSreevatsaK/GitHub-Constellation/blob/7cc8825590df18b2b2d8ad97a36cdae021ce3e24/docs/PROFILE_INSTALLATION.md). The read-only test checks SVG-only generation, GIF generation, stale-variant replacement, invalid token rejection, failure preservation, and all six GIFs. The separate write-enabled job publishes only validated images to this repository. No personal access token is required.
 
 The workflow runs on relevant configuration pushes or manual dispatch. No scheduled refresh is enabled yet. It does not modify the owner's GitHub profile or upload raw calendar snapshots. The animated SVGs include a `prefers-reduced-motion` rule that stops their motion in browsers that apply it. The still-image links above never animate.
